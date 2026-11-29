@@ -64,8 +64,8 @@ final class MonitorModel {
             }
         }
         monitor.start(queue: DispatchQueue(label: "MySafeAI.NetworkPath"))
-        settingsObserver = NetworkSettingsObserver { [weak self] in
-            Task { @MainActor [weak self] in self?.networkChanged() }
+        settingsObserver = NetworkSettingsObserver { [weak self] keys in
+            Task { @MainActor [weak self] in self?.networkSettingsChanged(keys) }
         }
 
         Task { [weak self] in
@@ -118,6 +118,14 @@ final class MonitorModel {
         clearServicePaths()
         protection.networkChanged()
         if !sleeping { refresh() }
+    }
+
+    private func networkSettingsChanged(_ keys: [String]) {
+        if let snapshot, let ipv4 = snapshot.ipv4.interface, snapshot.ipv6 != .unavailable,
+           !NetworkSettingsObserver.requiresRecheck(keys, routeInterfaces: Set([ipv4, snapshot.ipv6.interface].compactMap { $0 })) {
+            return
+        }
+        networkChanged()
     }
 
     func sleepChanged(_ isSleeping: Bool) {
