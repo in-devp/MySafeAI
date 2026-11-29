@@ -65,6 +65,7 @@ final class ProtectionController {
     private(set) var closeDeadline: Date?
     private(set) var selectionError = false
     private(set) var addressState: AddressState = .checking
+    private(set) var lastObservedAddress: String?
     private(set) var declinedAddresses: [String] = []
     private(set) var pendingAddresses: [String] = []
     private(set) var pendingDirectTarget: String?
@@ -492,6 +493,9 @@ final class ProtectionController {
         let addresses = result.base.addresses.isEmpty
             ? relevant.sorted().compactMap { result.decisions[$0]?.addresses }.first(where: { !$0.isEmpty }) ?? []
             : result.base.addresses
+        if let observed = addresses.first ?? result.base.observedIPv4 {
+            lastObservedAddress = observed
+        }
         if !addresses.isEmpty || !pendingAddresses.isEmpty {
             addressState = .current(pendingAddresses.isEmpty ? addresses : pendingAddresses)
         } else {

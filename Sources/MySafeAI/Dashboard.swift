@@ -148,9 +148,7 @@ struct Dashboard: View {
         let results = model.addressResults
         let summary = AddressCheckSummary(results)
         return VStack(alignment: .leading, spacing: 12) {
-            NetworkCard(model: model,
-                        address: model.protection.currentAddresses.first
-                            ?? model.protection.assessment?.base.observedIPv4 ?? summary.preferredAddress)
+            NetworkCard(model: model, checkedAddress: summary.preferredAddress)
 
             if model.protection.isEnabled {
                 let paused = !model.protection.pausedApplications.isEmpty
@@ -310,9 +308,13 @@ struct Dashboard: View {
 
 private struct NetworkCard: View {
     let model: MonitorModel
-    let address: String?
+    let checkedAddress: String?
 
     private var snapshot: NetworkSnapshot? { model.snapshot }
+    private var currentAddress: String? {
+        model.protection.currentAddresses.first ?? model.protection.assessment?.base.observedIPv4 ?? checkedAddress
+    }
+    private var address: String? { currentAddress ?? model.protection.lastObservedAddress }
 
     private var status: (title: String, icon: String, color: Color) {
         if let until = model.protection.protectionPausedUntil, model.protection.status == .off {
@@ -395,6 +397,7 @@ private struct NetworkCard: View {
 
     private var addressLabel: String {
         guard let address else { return L10n.text("Внешний IP") }
+        if currentAddress == nil { return L10n.text("Последний известный IP") }
         if address == model.protection.assessment?.base.observedIPv4 { return L10n.text("Внешний IPv4 · проверка не завершена") }
         return address.contains(":") ? L10n.text("Внешний IPv6") : L10n.text("Внешний IPv4")
     }

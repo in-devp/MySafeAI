@@ -100,9 +100,16 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 }
                 self.setTrayOnly(true)
                 guard self.desktopWindow?.isVisible == false, NSApp.activationPolicy() == .accessory else { exit(1) }
+                self.popover.close()
+                self.showApprovalPanel()
+                guard let panel = self.approvalPanel, panel.isVisible,
+                      panel.styleMask.contains(.nonactivatingPanel),
+                      panel.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]),
+                      panel.level == .statusBar else { exit(1) }
                 self.openDesktopMode()
-                guard self.desktopWindow?.isVisible == true, NSApp.activationPolicy() == .regular else { exit(1) }
-                print("macOS desktop window, tray mode and reopen passed")
+                guard self.desktopWindow?.isVisible == true, panel.isVisible == false,
+                      NSApp.activationPolicy() == .regular else { exit(1) }
+                print("macOS desktop window, tray mode, approval panel and reopen passed")
                 exit(0)
             }
             return
@@ -120,6 +127,8 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                               name: NSWorkspace.willSleepNotification, object: nil)
         workspace.addObserver(self, selector: #selector(didWake),
                               name: NSWorkspace.didWakeNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(showPendingApproval),
+                              name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         model.startProtectionIfConfigured()
     }
 
@@ -130,6 +139,7 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     @objc private func applicationLaunched() { model.protection.enforce() }
     @objc private func willSleep() { model.sleepChanged(true) }
     @objc private func didWake() { model.sleepChanged(false) }
+    @objc private func showPendingApproval() { showApproval(for: model.protection.pendingAddresses) }
 
     func popoverDidClose(_ notification: Notification) {
         updatePanelVisibility()
@@ -142,6 +152,11 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     func windowDidMiniaturize(_ notification: Notification) { updatePanelVisibility() }
     func windowDidDeminiaturize(_ notification: Notification) { updatePanelVisibility() }
+
+    func windowDidResignKey(_ notification: Notification) {
+        guard notification.object as? NSWindow === desktopWindow else { return }
+        Task { @MainActor [weak self] in self?.showPendingApproval() }
+    }
 
     private var desktopVisible: Bool {
         desktopWindow?.isVisible == true && desktopWindow?.isMiniaturized == false
@@ -209,22 +224,20 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             return
         }
 
-        showPopover(at: sender, activate: true)
+        showPopover(at: sender)
     }
 
     private func showApproval(for addresses: [String]) {
-        guard addresses == model.protection.pendingAddresses,
+        guard !addresses.isEmpty, addresses == model.protection.pendingAddresses,
               addresses != model.protection.declinedAddresses,
               addresses != offeredAddresses else { return }
-        if desktopVisible {
-            offeredAddresses = addresses
-            return
+        if NSApp.isActive, desktopWindow?.isKeyWindow == true, desktopWindow?.isOnActiveSpace == true { return }
+        if popover.isShown {
+            if NSApp.isActive, popover.contentViewController?.view.window?.isKeyWindow == true { return }
+            popover.close()
         }
-        if !popover.isShown && approvalPanel?.isVisible != true {
-            if let button = statusItem?.button { showPopover(at: button, activate: false) }
-            if !popover.isShown { showApprovalPanel() }
-        }
-        if popover.isShown || approvalPanel?.isVisible == true { offeredAddresses = addresses }
+        if approvalPanel?.isVisible != true { showApprovalPanel() }
+        if approvalPanel?.isVisible == true { offeredAddresses = addresses }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -237,7 +250,7 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             return true
         }
         if !popover.isShown, let button = statusItem?.button {
-            showPopover(at: button, activate: true)
+            showPopover(at: button)
         }
         return true
     }
@@ -253,7 +266,7 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             hideDesktopWindow()
             NSApp.setActivationPolicy(.accessory)
             if !smokeWindow, !popover.isShown, approvalPanel?.isVisible != true, let button = statusItem?.button {
-                showPopover(at: button, activate: true)
+                showPopover(at: button)
             }
         } else {
             showDesktopWindow()
@@ -347,25 +360,31 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
-        panel.level = .floating
-        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        panel.isFloatingPanel = true
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]
         panel.delegate = self
         panel.contentViewController = NSHostingController(rootView: dashboard())
         panel.setContentSize(Dashboard.size)
-        panel.center()
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main {
+            let frame = screen.visibleFrame
+            panel.setFrameOrigin(CGPoint(x: frame.midX - panel.frame.width / 2,
+                                         y: frame.midY - panel.frame.height / 2))
+        }
         approvalPanel = panel
         panel.orderFrontRegardless()
         updatePanelVisibility()
     }
 
-    private func showPopover(at button: NSStatusBarButton, activate: Bool) {
+    private func showPopover(at button: NSStatusBarButton) {
         model.background.refresh()
         let controller = NSHostingController(rootView: dashboard())
         popover.contentViewController = controller
         popover.contentSize = Dashboard.size
-        if activate { NSApplication.shared.activate() }
+        NSApp.activate()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        if activate { controller.view.window?.makeKey() }
+        controller.view.window?.makeKey()
         updatePanelVisibility()
     }
 }

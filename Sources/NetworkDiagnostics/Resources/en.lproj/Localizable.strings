@@ -62,6 +62,7 @@
 "Доверенная сеть: {0}" = "Trusted network: {0}";
 "Внешний IP" = "Public IP";
 "Внешний IPv4 · проверка не завершена" = "Public IPv4 · check incomplete";
+"Последний известный IP" = "Last known IP";
 "Внешний IPv6" = "Public IPv6";
 "Внешний IPv4" = "Public IPv4";
 "IPv4 · туннель" = "IPv4 · tunnel";
