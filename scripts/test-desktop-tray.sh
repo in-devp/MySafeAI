@@ -73,6 +73,16 @@ window_id() {
 window_visible() {
     [ -n "$(window_id)" ]
 }
+capture_rendered_window() {
+    # X11 can map the window before WebKit has repainted on tray restore.
+    # A solid GTK background is not a usable screenshot of the settings.
+    capture_id=$(window_id)
+    [ -n "$capture_id" ] || return 1
+    import -window "$capture_id" "$test_dir/frame.png" || return 1
+    colors=$(magick identify -format '%k' "$test_dir/frame.png") || return 1
+    [ "$colors" -ge 32 ] || return 1
+    cp "$test_dir/frame.png" "$screenshot"
+}
 window_hidden() {
     kill -0 "$app_pid" 2>/dev/null && ! window_visible
 }
@@ -145,7 +155,7 @@ grep -q '"trayOnly":true' "$XDG_CONFIG_HOME/MySafeAI/window.json"
 if [ -n "$screenshot" ]; then
     activate_item
     wait_for window_visible
-    import -window "$(window_id)" "$screenshot"
+    wait_for capture_rendered_window
 fi
 kill -INT "$app_pid"
 wait "$app_pid"
