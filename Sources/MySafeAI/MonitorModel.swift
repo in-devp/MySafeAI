@@ -143,8 +143,8 @@ final class MonitorModel {
         }
     }
 
-    func approveVPNAddress(_ addresses: [String]) {
-        protection.approveCurrentAddresses(addresses)
+    func approveAddress(_ approval: ProtectionController.Approval) {
+        protection.approveCurrentAddresses(approval)
         refresh()
     }
 

@@ -32,7 +32,7 @@ jobs:
           git -c safe.directory="$GITHUB_WORKSPACE" archive --format=tar.gz --prefix="mysafeai-$package_version/" HEAD LICENSE portable > "$package_dir/mysafeai-$package_version.tar.gz"
           chown -R builder:builder "$package_dir"
           cd "$package_dir"
-          runuser -u builder -- makepkg --noconfirm
+          runuser -u builder -- env GOTOOLCHAIN=go1.27.5 makepkg --noconfirm
           pacman -U --noconfirm mysafeai-*.pkg.tar.zst
           mysafeai --help
           test -f /usr/share/applications/app.mysafeai.desktop.desktop

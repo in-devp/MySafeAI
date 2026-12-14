@@ -10,7 +10,7 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private let model = MonitorModel()
     private let popover = NSPopover()
     private var statusItem: NSStatusItem?
-    private var offeredAddresses: [String] = []
+    private var offeredApproval: ProtectionController.Approval?
     private var approvalPanel: NSPanel?
     private var desktopWindow: NSWindow?
     private var languageObserver: NSObjectProtocol?
@@ -139,7 +139,7 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     @objc private func applicationLaunched() { model.protection.enforce() }
     @objc private func willSleep() { model.sleepChanged(true) }
     @objc private func didWake() { model.sleepChanged(false) }
-    @objc private func showPendingApproval() { showApproval(for: model.protection.pendingAddresses) }
+    @objc private func showPendingApproval() { showApproval(for: model.protection.pendingApproval) }
 
     func popoverDidClose(_ notification: Notification) {
         updatePanelVisibility()
@@ -173,8 +173,8 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         withObservationTracking {
             let status = model.protection.status
             model.background.announce(status, paused: model.protection.pausedApplications)
-            let pending = model.protection.pendingAddresses
-            let needsApproval = !pending.isEmpty && pending != model.protection.declinedAddresses
+            let pending = model.protection.pendingApproval
+            let needsApproval = pending != nil && pending != model.protection.declinedApproval
             let indicator: BrandMark.Indicator
             switch status {
             case .off: indicator = .off
@@ -187,13 +187,16 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             let label = needsApproval ? L10n.text("MySafeAI · Подтвердить IP") : "MySafeAI · \(title)"
             statusItem?.button?.image = BrandMark.menuIcon(needsApproval ? .warning : indicator, label: label)
             statusItem?.button?.toolTip = label
-            if (status == .trusted && pending.isEmpty) || status == .off {
-                offeredAddresses = []
+            if (status == .trusted && pending == nil) || status == .off || (pending != nil && !needsApproval) {
+                offeredApproval = nil
                 if approvalPanel?.isVisible == true {
-                    Task { @MainActor [weak self] in self?.approvalPanel?.close() }
+                    Task { @MainActor [weak self] in
+                        guard let self, self.model.protection.pendingApproval == pending else { return }
+                        self.approvalPanel?.close()
+                    }
                 }
             }
-            if needsApproval, pending != offeredAddresses {
+            if needsApproval, pending != offeredApproval {
                 Task { @MainActor [weak self] in self?.showApproval(for: pending) }
             }
         } onChange: { [weak self] in
@@ -206,8 +209,8 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         displayedLanguage = L10n.language
         installMenu()
         let protection = model.protection
-        let needsApproval = !protection.pendingAddresses.isEmpty &&
-            protection.pendingAddresses != protection.declinedAddresses
+        let needsApproval = protection.pendingApproval != nil &&
+            protection.pendingApproval != protection.declinedApproval
         let title = protection.protectionPausedUntil == nil ? protection.status.title : L10n.text("Пауза защиты")
         let label = needsApproval ? L10n.text("MySafeAI · Подтвердить IP") : "MySafeAI · \(title)"
         statusItem?.button?.toolTip = label
@@ -227,17 +230,17 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         showPopover(at: sender)
     }
 
-    private func showApproval(for addresses: [String]) {
-        guard !addresses.isEmpty, addresses == model.protection.pendingAddresses,
-              addresses != model.protection.declinedAddresses,
-              addresses != offeredAddresses else { return }
+    private func showApproval(for approval: ProtectionController.Approval?) {
+        guard let approval, approval == model.protection.pendingApproval,
+              approval != model.protection.declinedApproval,
+              approval != offeredApproval else { return }
         if NSApp.isActive, desktopWindow?.isKeyWindow == true, desktopWindow?.isOnActiveSpace == true { return }
         if popover.isShown {
             if NSApp.isActive, popover.contentViewController?.view.window?.isKeyWindow == true { return }
             popover.close()
         }
         if approvalPanel?.isVisible != true { showApprovalPanel() }
-        if approvalPanel?.isVisible == true { offeredAddresses = addresses }
+        if approvalPanel?.isVisible == true { offeredApproval = approval }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {

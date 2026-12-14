@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: "1.26.x"
+          go-version-file: portable/go.mod
           cache-dependency-path: portable/go.sum
       - run: swift test
       - run: cd portable && go test -race ./browserbridge ./cmd/browser-host
@@ -69,7 +69,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: "1.26.x"
+          go-version-file: portable/go.mod
           cache-dependency-path: portable/go.sum
       - name: Install Linux desktop libraries
         if: runner.os == 'Linux'
@@ -143,7 +143,7 @@ jobs:
         run: node --test browser-extension/tests/*.test.cjs portable/web/i18n.test.cjs
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: "1.26.x"
+          go-version-file: portable/go.mod
           cache-dependency-path: portable/go.sum
       - name: Build the native browser test helper
         run: cd portable && go build -trimpath -o ../dist/browser-test-host ./cmd/browser-host

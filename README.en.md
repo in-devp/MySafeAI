@@ -19,6 +19,10 @@ MySafeAI is free, open source, and runs locally. No account or hosted control se
 
 Browser extensions: [Chrome / Edge / Brave / Chromium](https://github.com/in-devp/MySafeAI/releases/latest/download/MySafeAI-Browser-Chromium.zip) · [Firefox](https://github.com/in-devp/MySafeAI/releases/latest/download/MySafeAI-Browser-Firefox.zip). Installation is currently manual. The unsigned Firefox build can be loaded temporarily for one browser session; permanent installation in regular Firefox requires Mozilla signing.
 
+## What's new in 0.4.6
+
+On macOS, protection stays active when a closed app briefly remains in the system process list. The event log shows seconds and the stage of a failure. IP approvals now match the connection type and the applicable rule. [Release notes](docs/releases/0.4.6.md).
+
 ## How it works
 
 - **Approve your connection.** One HTTPS source per available IP version checks the public address on a VPN or direct Wi-Fi/Ethernet connection. The default service is ipify. New direct addresses require separate approval.
@@ -41,7 +45,7 @@ For browser integration, keep the included `mysafeai-browser-host` helper alongs
 
 ## Build
 
-macOS uses SwiftUI and Xcode 26.3. The browser bridge and Windows/Linux/FreeBSD app use Go 1.26.
+macOS uses SwiftUI and Xcode 26.3. The browser bridge and Windows/Linux/FreeBSD app use Go 1.26.12.
 
 ```sh
 swift test

@@ -59,6 +59,7 @@ final class ProtectionController {
     private static let pauseKey = "protectionPausedUntil"
     private var rules: Rules
     private(set) var status: Status = .off
+    private(set) var failureReason: ProtectionEvent.FailureReason?
     private(set) var pausedCount = 0
     private(set) var pausedApplications: [String] = []
     private(set) var protectedApplications: [String] = []
@@ -66,9 +67,14 @@ final class ProtectionController {
     private(set) var selectionError = false
     private(set) var addressState: AddressState = .checking
     private(set) var lastObservedAddress: String?
-    private(set) var declinedAddresses: [String] = []
-    private(set) var pendingAddresses: [String] = []
-    private(set) var pendingDirectTarget: String?
+    struct Approval: Equatable {
+        let addresses: [String]
+        let directTarget: String?
+    }
+
+    private(set) var pendingApproval: Approval?
+    private(set) var declinedApproval: Approval?
+    var pendingAddresses: [String] { pendingApproval?.addresses ?? [] }
     private(set) var protectionPausedUntil: Date?
     private(set) var assessment: ConnectionAssessment?
     let journal = ProtectionJournal()
@@ -217,9 +223,10 @@ final class ProtectionController {
                                      trustedAt: verified ? browserVerification.startedAt : nil)
     }
 
-    func approveCurrentAddresses(_ addresses: [String]) {
-        guard !addresses.isEmpty, addresses == pendingAddresses else { return }
-        if let target = pendingDirectTarget {
+    func approveCurrentAddresses(_ approval: Approval) {
+        guard approval == pendingApproval else { return }
+        let addresses = approval.addresses
+        if let target = approval.directTarget {
             if target == "global" {
                 var access = globalAddressPolicy
                 access.directAddresses = (access.directAddresses ?? []).union(addresses)
@@ -235,15 +242,15 @@ final class ProtectionController {
             rules.trustedAddresses.formUnion(addresses)
         }
         saveRules()
-        declinedAddresses = []
+        declinedApproval = nil
         journal.append(.approved, detail: addresses.joined(separator: ", "))
         networkChanged()
     }
 
-    func declineCurrentAddresses(_ addresses: [String]) {
-        guard !addresses.isEmpty, addresses == pendingAddresses, declinedAddresses != addresses else { return }
-        declinedAddresses = addresses
-        journal.append(.declined, detail: addresses.joined(separator: ", "))
+    func declineCurrentAddresses(_ approval: Approval) {
+        guard approval == pendingApproval, declinedApproval != approval else { return }
+        declinedApproval = approval
+        journal.append(.declined, detail: approval.addresses.joined(separator: ", "))
     }
 
     func addAddress(_ input: String) -> Bool {
@@ -293,6 +300,7 @@ final class ProtectionController {
 
     func enable() {
         guard !isEnabled else { return }
+        failureReason = nil
         setSuspension(disabled: false, until: nil)
         cancelVerification()
         cancelClose()
@@ -324,7 +332,7 @@ final class ProtectionController {
                 }
             }
         } catch {
-            fail()
+            fail(.startup)
         }
     }
 
@@ -368,11 +376,12 @@ final class ProtectionController {
             pausedApplications = []
             protectedApplications = []
             status = .off
+            failureReason = nil
             if !resuming.isEmpty { journal.append(.resumed, detail: resuming) }
             if wasEnabled { journal.append(.disabled, detail: reason) }
             return true
         } catch {
-            status = .failed
+            fail(.shutdown)
             return false
         }
     }
@@ -478,17 +487,16 @@ final class ProtectionController {
             return addresses.isEmpty ? nil : (access == nil ? "global" : id, addresses)
         }.first
         if isEnabled, let direct {
-            pendingDirectTarget = direct.target
-            pendingAddresses = direct.addresses
+            pendingApproval = Approval(addresses: direct.addresses, directTarget: direct.target)
         } else {
-            pendingDirectTarget = nil
             let proposals = relevant.sorted().flatMap { id -> [String] in
                 guard (id == ProtectionTarget.browser.id || applicationRules[id]?.addressPolicy == nil),
                       let proof = result.decisions[id], proof.issue == .unexpectedAddress,
                       !proof.direct else { return [] }
                 return proof.addresses.filter { !globalAddressPolicy.allows($0, country: result.countries[$0]) }
             }
-            pendingAddresses = isEnabled ? Set(proposals).sorted() : []
+            pendingApproval = isEnabled && !proposals.isEmpty
+                ? Approval(addresses: Set(proposals).sorted(), directTarget: nil) : nil
         }
         let addresses = result.base.addresses.isEmpty
             ? relevant.sorted().compactMap { result.decisions[$0]?.addresses }.first(where: { !$0.isEmpty }) ?? []
@@ -540,14 +548,16 @@ final class ProtectionController {
             } else {
                 continue
             }
-            guard let info = ProcessIdentity.info(app.processIdentifier) else {
-                if app.processIdentifier > 1 && kill(app.processIdentifier, 0) == 0 {
-                    fail()
-                    return
-                }
-                continue
+            let identity: ProcessIdentity
+            do {
+                guard let process = try ProcessIdentity.desktopProcess(app.processIdentifier) else { continue }
+                // Workspace can still list an earlier launch after the PID has been reused.
+                if let current = NSRunningApplication(processIdentifier: process.pid), current != app { continue }
+                identity = process
+            } catch {
+                fail(.inspection)
+                return
             }
-            let identity = ProcessIdentity(info)
             roots[identity] = target
             titles[identity] = app.localizedName ?? target.title
         }
@@ -605,7 +615,7 @@ final class ProtectionController {
             if closable.isEmpty, closeTask != nil, closing.isEmpty { cancelClose() }
             scheduleCloseIfNeeded()
         } catch {
-            fail()
+            fail(.enforcement)
         }
     }
 
@@ -672,20 +682,22 @@ final class ProtectionController {
         browserVerification.invalidate()
         allowedTargets = []
         assessment = nil
-        pendingAddresses = []
-        pendingDirectTarget = nil
+        pendingApproval = nil
         onBrowserAccessChanged?()
     }
 
-    private func fail() {
+    private func fail(_ reason: ProtectionEvent.FailureReason) {
         cancelVerification()
         cancelClose()
+        enforcement?.cancel()
+        addressState = .unavailable
+        failureReason = reason
         status = .failed
-        journal.append(.failed)
+        journal.append(.failed, detail: reason.rawValue)
     }
 
     private func restoreWorker() {
-        guard let pauser, status != .off else { return }
+        guard let pauser, isEnabled else { return }
         cancelVerification()
         cancelClose()
         addressState = .checking
@@ -695,7 +707,7 @@ final class ProtectionController {
             enforce()
             if status != .failed { journal.append(.recovered) }
         } catch {
-            fail()
+            fail(.recovery)
         }
     }
 

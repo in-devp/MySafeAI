@@ -384,8 +384,9 @@ struct VPNAddressApproval: View {
     private var protection: ProtectionController { model.protection }
 
     var body: some View {
-        let pending = protection.pendingAddresses
-        let declined = pending == protection.declinedAddresses
+        let approval = protection.pendingApproval
+        let pending = approval?.addresses ?? []
+        let declined = approval == protection.declinedApproval
 
         VStack(alignment: .leading, spacing: 7) {
             if protection.pausedCount > 0 && !embedded {
@@ -414,7 +415,7 @@ struct VPNAddressApproval: View {
                 Text(pending.isEmpty ? protection.status.title
                      : declined ? L10n.text("Текущий IP отклонён") : L10n.text("Разрешить текущий IP?"))
                     .fontWeight(.semibold)
-                if let target = protection.pendingDirectTarget {
+                if let target = approval?.directTarget {
                     Text(protection.policyTargets.first { $0.id == target }
                         .map { L10n.text("Прямое подключение · \($0.title)") } ?? L10n.text("Прямое подключение · без VPN"))
                         .foregroundStyle(.secondary)
@@ -429,17 +430,17 @@ struct VPNAddressApproval: View {
                         .monospacedDigit()
                         .textSelection(.enabled)
                 }
-                if !pending.isEmpty {
+                if let approval {
                     HStack(spacing: 7) {
                         Button {
-                            model.approveVPNAddress(pending)
+                            model.approveAddress(approval)
                         } label: {
                             Label(pending.count == 1 ? L10n.text("Разрешить IP") : L10n.text("Разрешить эти IP"),
                                   systemImage: "checkmark")
                         }
                         .buttonStyle(PanelButtonStyle(.primary, fullWidth: true))
                         if !declined {
-                            Button(L10n.text("Не разрешать")) { protection.declineCurrentAddresses(pending) }
+                            Button(L10n.text("Не разрешать")) { protection.declineCurrentAddresses(approval) }
                                 .buttonStyle(PanelButtonStyle(fullWidth: true))
                         }
                     }
@@ -490,10 +491,14 @@ struct ProtectionJournalView: View {
                 }
             }
             Spacer(minLength: 6)
-            Text(event.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale)))
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.trailing)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(event.date.formatted(Date.FormatStyle(date: .numeric, time: .omitted).locale(L10n.locale)))
+                Text(event.date.formatted(Date.FormatStyle(date: .omitted, time: .standard).locale(L10n.locale)))
+                    .monospacedDigit()
+            }
+            .font(.system(size: 10))
+            .foregroundStyle(.secondary)
+            .fixedSize()
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 7)

@@ -1,8 +1,8 @@
 module github.com/in-devp/MySafeAI/portable
 
-go 1.26.0
+go 1.26.12
 
-require golang.org/x/sys v0.50.0
+require golang.org/x/sys v0.51.0
 
 require (
 	github.com/coder/websocket v1.8.14 // indirect
@@ -12,6 +12,6 @@ require (
 )
 
 require (
-	github.com/godbus/dbus/v5 v5.2.2
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/wailsapp/wails/v3 v3.1.0
 )

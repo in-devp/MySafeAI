@@ -22,7 +22,12 @@
 "Не удалось обновить состояние для расширения. Доступ к сайтам остаётся закрытым." = "Could not update the extension status. Website access remains blocked.";
 "Команды MySafeAI" = "MySafeAI commands";
 "AI-сайты в браузере" = "AI websites in the browser";
-"VPN ждёт подтверждения IP" = "VPN is waiting for IP approval";
+"Подтвердить текущий IP" = "Approve current IP";
+"Не удалось запустить контроль процессов." = "Could not start process monitoring.";
+"Не удалось проверить процесс приложения." = "Could not inspect the application process.";
+"Не удалось применить правила к процессам." = "Could not apply the process protection rules.";
+"Не удалось восстановить контроль процессов." = "Could not restore process monitoring.";
+"Не удалось снять паузу и остановить защиту." = "Could not resume applications and stop protection.";
 "Проверяем…" = "Checking…";
 "Проверить утечки" = "Check for leaks";
 "Маршруты ИИ" = "AI service routes";

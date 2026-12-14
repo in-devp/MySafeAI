@@ -29,7 +29,7 @@ struct Dashboard: View {
                 Button {
                     history = []
                 } label: {
-                    Label(L10n.text("VPN ждёт подтверждения IP"), systemImage: "exclamationmark.shield")
+                    Label(L10n.text("Подтвердить текущий IP"), systemImage: "exclamationmark.shield")
                 }
                 .buttonStyle(PanelButtonStyle(size: .compact, fullWidth: true))
                 .padding(.horizontal, 16)
@@ -188,6 +188,12 @@ struct Dashboard: View {
                 }
                 .buttonStyle(PanelButtonStyle(.primary, fullWidth: true))
             } else if model.protection.status == .failed {
+                if let reason = model.protection.failureReason {
+                    Text(reason.title)
+                        .font(.system(size: 12))
+                        .foregroundStyle(amber)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Button(action: model.enableProtection) {
                     Label(L10n.text("Восстановить защиту"), systemImage: "arrow.clockwise.shield")
                 }
@@ -312,7 +318,8 @@ private struct NetworkCard: View {
 
     private var snapshot: NetworkSnapshot? { model.snapshot }
     private var currentAddress: String? {
-        model.protection.currentAddresses.first ?? model.protection.assessment?.base.observedIPv4 ?? checkedAddress
+        model.protection.currentAddresses.first ?? model.protection.assessment?.base.observedIPv4
+            ?? (model.protection.status == .off ? checkedAddress : nil)
     }
     private var address: String? { currentAddress ?? model.protection.lastObservedAddress }
 

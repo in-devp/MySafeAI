@@ -273,6 +273,11 @@ func TestWatcherReleasesOwnedPauseThenRechecksWhenSuspensionExpires(t *testing.T
 	watch := newAppWatch(s, processBackend{
 		list: func() ([]appProcess, error) { return []appProcess{process}, nil },
 		signal: func(_ appProcessKey, action appProcessAction) error {
+			// A verification result can trigger reconciliation before the
+			// suspension is saved. Match the native backend on a repeated stop.
+			if action == appPause && process.Stopped {
+				return errAppProcessAlreadyStopped
+			}
 			process.Stopped = action == appPause
 			signals <- action
 			return nil

@@ -3,6 +3,20 @@ import Foundation
 import Observation
 
 struct ProtectionEvent: Codable, Identifiable {
+    enum FailureReason: String {
+        case startup, inspection, enforcement, recovery, shutdown
+
+        var title: String {
+            switch self {
+            case .startup: L10n.text("Не удалось запустить контроль процессов.")
+            case .inspection: L10n.text("Не удалось проверить процесс приложения.")
+            case .enforcement: L10n.text("Не удалось применить правила к процессам.")
+            case .recovery: L10n.text("Не удалось восстановить контроль процессов.")
+            case .shutdown: L10n.text("Не удалось снять паузу и остановить защиту.")
+            }
+        }
+    }
+
     enum Kind: String, Codable {
         case enabled, disabled, paused, resumed, approved, declined, closing, closed, closeFailed, checked, recovered, failed
 
@@ -47,6 +61,8 @@ struct ProtectionEvent: Codable, Identifiable {
         // summaries; application names and addresses must remain user data.
         let messages: [L10n.Value]
         switch kind {
+        case .failed:
+            return FailureReason(rawValue: detail)?.title ?? detail
         case .checked:
             messages = ["Есть риски утечки", "Часть проверок не завершена", "Проверки завершены"]
         case .disabled:
