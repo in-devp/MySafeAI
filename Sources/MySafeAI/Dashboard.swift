@@ -374,6 +374,9 @@ private struct NetworkCard: View {
             FlowLayout(spacing: 6) {
                 chip(ipv4Summary, icon: "network")
                 chip(ipv6Summary, icon: "arrow.triangle.branch", color: ipv6Color)
+                if model.protection.fakeIPDetected {
+                    chip(L10n.text("Fake-IP · обнаружен"), icon: "point.3.connected.trianglepath.dotted")
+                }
                 chip(dnsSummary, icon: "server.rack",
                      color: snapshot?.dnsRoute == .outsideTunnel || snapshot?.dnsRoute == .outsideDirect ? amber : ink)
             }
@@ -433,9 +436,12 @@ private struct NetworkCard: View {
     }
 
     private var dnsSummary: String {
-        switch snapshot?.dnsRoute {
+        if model.protection.assessment?.decisions.values.contains(where: { $0.issue == .unsafeDNS }) == true {
+            return L10n.text("DNS · проверьте маршрут")
+        }
+        return switch snapshot?.dnsRoute {
         case .viaTunnel: L10n.text("DNS · через туннель")
-        case .outsideTunnel: L10n.text("DNS · вне VPN")
+        case .outsideTunnel: L10n.text("DNS · другой маршрут")
         case .viaDirect: L10n.text("DNS · через текущую сеть")
         case .outsideDirect: L10n.text("DNS · через другую сеть")
         case .unknown, nil: L10n.text("DNS · путь неизвестен")

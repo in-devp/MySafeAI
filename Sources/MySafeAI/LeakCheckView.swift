@@ -51,6 +51,10 @@ struct LeakCheckView: View {
                 }
                 .panelGroup()
 
+                if (report.direct + report.ipv6).contains(where: \.fakeIP) {
+                    Text(L10n.text("Fake-IP обнаружен по адресу соединения. Внешний IP проверен отдельно по HTTPS."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if case .observed(let resolvers) = report.dns {
                     resolverList(resolvers)
                 }

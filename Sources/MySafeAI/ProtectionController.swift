@@ -118,6 +118,18 @@ final class ProtectionController {
     var isEnabled: Bool { status != .off && status != .failed }
     var isManuallyDisabled: Bool { UserDefaults.standard.bool(forKey: Self.disabledKey) }
 
+    var diagnosticDNSHosts: [String] {
+        let active = enabledPolicyIDs.union(ManagedCommand.active().map { $0.protectionTarget.id })
+        return policyTargets.filter { active.contains($0.id) }.flatMap { target in
+            ConnectionPolicy.hosts(for: target, rule: applicationRules[target.id] ?? .init())
+        }
+    }
+
+    var fakeIPDetected: Bool {
+        assessment?.base.fakeIP == true || assessment?.decisions.values.contains(where: \.fakeIP) == true ||
+            browserVerification.value?.base.fakeIP == true
+    }
+
     var currentAddresses: [String] {
         if case .current(let addresses) = addressState { return addresses }
         return []

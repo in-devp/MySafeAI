@@ -33,7 +33,7 @@ public struct ServicePath: Identifiable, Equatable, Sendable {
     }
 
     public func confirms(_ transport: ProtectionTransport, ipv6: DefaultRoute) -> Bool {
-        guard observedAddress.flatMap(AddressEcho.parse) != nil,
+        guard let observedAddress, AddressEcho.parse(observedAddress) != nil, !AddressEcho.isSynthetic(observedAddress),
               remoteAddress.flatMap(AddressEcho.parse) != nil else { return false }
         switch transport {
         case .serviceTunnel:

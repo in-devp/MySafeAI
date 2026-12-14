@@ -46,6 +46,7 @@ func (c config) allows(ip netip.Addr) bool {
 }
 
 type probe struct {
+	FakeIP    bool   `json:"fakeIP,omitempty"`
 	Name      string `json:"name"`
 	IP        string `json:"ip,omitempty"`
 	Err       string `json:"error,omitempty"`

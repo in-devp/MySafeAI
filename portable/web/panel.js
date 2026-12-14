@@ -79,7 +79,8 @@ function display(result) {
   get("status").textContent = result.trusted ? t("Последняя проверка · маршрут подтверждён") : t("Последняя проверка · маршрут не разрешён");
   get("status").dataset.state = result.trusted ? "trusted" : "denied";
   get("ip").textContent = (result.ips || []).join(" · ");
-  get("route-note").textContent = i18n.message(result.reason);
+  get("route-note").textContent = [i18n.message(result.reason),
+    (result.probes || []).some((p) => p.fakeIP) && t("Fake-IP · обнаружен")].filter(Boolean).join(" · ");
   get("policy-result").textContent = [i18n.message(result.reason), ...(result.ips || [])].join(" · ");
   get("diagnostics").hidden = !(result.probes || []).length;
   list(get("providers"), [
@@ -280,7 +281,7 @@ function displayWatch(state, config) {
   const label = suspended ? t("Пауза защиты до ") + time
     : config.protectionDisabled ? t("Защита выключена")
     : labels[state?.state] || labels.checking;
-  const message = [label, i18n.message(state?.message)].filter(Boolean).join(" · ");
+  const message = [label, !inactive && state?.fakeIP && t("Fake-IP · обнаружен"), i18n.message(state?.message)].filter(Boolean).join(" · ");
   if (get("watch-status").textContent !== message) get("watch-status").textContent = message;
   const apps = inactive ? [] : state?.apps || [];
   const current = i18n.language + JSON.stringify(apps);
@@ -481,13 +482,14 @@ action("leak-check", async () => {
 });
 function displayLeak(result) {
   lastLeak = result;
-  const dns = { tunnel: t("Через выбранный VPN"), outside: t("Есть путь вне VPN"), unknown: t("Маршрут неизвестен") };
+  const dns = { tunnel: t("Через выбранный VPN"), outside: t("Другой интерфейс. Возможен второй туннель"), unknown: t("Маршрут неизвестен") };
   const proxy = { proxy: t("Используется"), direct: t("Прямое соединение"), unknown: t("Не подтверждён") };
   const external = { disabled: t("Выключен"), unconfirmed: t("Резолверы не подтверждены"), observed: t("Резолверы получены") };
   list(get("leak-findings"), [
     t("Маршрут IPv4 · ") + (result.ipv4Adapter || t("не обнаружен")),
     t("Маршрут IPv6 · ") + (result.ipv6Adapter || t("не обнаружен")),
     t("Системный прокси · ") + proxy[result.proxy],
+    ...((result.direct || []).some((p) => p.fakeIP) ? [t("Fake-IP · обнаружен")] : []),
     t("Маршруты DNS · ") + dns[result.dns.state],
     ...(result.dns.servers || []).map((server) => server.address + " · " + (server.adapter || t("интерфейс неизвестен"))),
     t("Внешний DNS-тест · ") + external[result.externalDNS.status],

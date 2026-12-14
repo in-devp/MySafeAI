@@ -26,6 +26,7 @@ final class AddressClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable
     private static func check(_ source: AddressSource, direct: Bool, requiredRoute: DefaultRoute?) async -> AddressCheckResult {
         let outcome: AddressCheckResult.Outcome
         var usedProxy: Bool?
+        var fakeIP = false
         do {
             try Task.checkCancellation()
             if direct {
@@ -33,6 +34,7 @@ final class AddressClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable
                 if let requiredRoute, await NetworkSnapshot.route(to: result.peer) != requiredRoute {
                     throw URLError(.cannotConnectToHost)
                 }
+                fakeIP = AddressEcho.isSynthetic(result.peer)
                 outcome = .address(result.address)
                 usedProxy = false
             } else {
@@ -45,7 +47,7 @@ final class AddressClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable
         } catch {
             outcome = .unavailable
         }
-        return AddressCheckResult(source: source, outcome: outcome, usedProxy: usedProxy)
+        return AddressCheckResult(source: source, outcome: outcome, usedProxy: usedProxy, fakeIP: fakeIP)
     }
 
     static func retryDirectLookup<Value>(_ lookup: (Int) throws -> Value) throws -> Value {

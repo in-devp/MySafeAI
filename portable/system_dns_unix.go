@@ -18,7 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func systemNameServers(ctx context.Context) ([]netip.Addr, error) {
+func systemNameServers(ctx context.Context, hosts []string) ([]netip.Addr, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -32,7 +32,7 @@ func systemNameServers(ctx context.Context) ([]netip.Addr, error) {
 		return nil, err
 	}
 	if runtime.GOOS == "linux" && hasResolvedStub(servers) {
-		servers = resolvedNameServers(ctx, servers)
+		servers = resolvedNameServers(ctx, servers, hosts)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -78,7 +78,7 @@ func hasResolvedStub(servers []netip.Addr) bool {
 	return false
 }
 
-func resolvedNameServers(ctx context.Context, configured []netip.Addr) []netip.Addr {
+func resolvedNameServers(ctx context.Context, configured []netip.Addr, hosts []string) []netip.Addr {
 	conn, err := dbus.SystemBus()
 	if err != nil {
 		return configured
@@ -86,11 +86,9 @@ func resolvedNameServers(ctx context.Context, configured []netip.Addr) []netip.A
 	const service = "org.freedesktop.resolve1"
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	var property dbus.Variant
-	err = conn.Object(service, "/org/freedesktop/resolve1").
-		CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", dbus.FlagNoAutoStart, service+".Manager", "DNS").
-		Store(&property)
-	if err != nil {
+	manager := conn.Object(service, "/org/freedesktop/resolve1")
+	var props map[string]dbus.Variant
+	if err := manager.CallWithContext(ctx, "org.freedesktop.DBus.Properties.GetAll", dbus.FlagNoAutoStart, service+".Manager").Store(&props); err != nil {
 		return configured
 	}
 	var entries []struct {
@@ -98,11 +96,17 @@ func resolvedNameServers(ctx context.Context, configured []netip.Addr) []netip.A
 		Family    int32
 		Address   []byte
 	}
-	if err := dbus.Store([]any{property.Value()}, &entries); err != nil {
+	var domains []struct {
+		Interface int32
+		Domain    string
+		RouteOnly bool
+	}
+	dns, ok := props["DNS"]
+	names, present := props["Domains"]
+	if !ok || !present || dbus.Store([]any{dns.Value()}, &entries) != nil || dbus.Store([]any{names.Value()}, &domains) != nil {
 		return configured
 	}
-	var servers []netip.Addr
-	seen := make(map[netip.Addr]bool)
+	links := map[int32][]netip.Addr{}
 	for _, entry := range entries {
 		address, ok := netip.AddrFromSlice(entry.Address)
 		if !ok || !(entry.Family == unix.AF_INET && address.Is4() ||
@@ -117,16 +121,40 @@ func resolvedNameServers(ctx context.Context, configured []netip.Addr) []netip.A
 			address = address.WithZone(zone)
 		}
 		address = address.Unmap()
-		if !isResolvedStub(address) && !seen[address] {
-			seen[address] = true
-			servers = append(servers, address)
+		if !isResolvedStub(address) {
+			links[entry.Interface] = append(links[entry.Interface], address)
 		}
 	}
+	var scopes []dnsScope
+	for _, domain := range domains {
+		if servers := links[domain.Interface]; len(servers) > 0 {
+			scopes = append(scopes, dnsScope{servers: servers, suffix: domain.Domain})
+		}
+	}
+	for index, servers := range links {
+		if index > 0 {
+			var path dbus.ObjectPath
+			if err := manager.CallWithContext(ctx, service+".Manager.GetLink", dbus.FlagNoAutoStart, index).Store(&path); err != nil {
+				return configured
+			}
+			var property dbus.Variant
+			err := conn.Object(service, path).CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", dbus.FlagNoAutoStart, service+".Link", "DefaultRoute").Store(&property)
+			if err != nil {
+				return configured
+			}
+			if property.Value() != true {
+				continue
+			}
+		}
+		scopes = append(scopes, dnsScope{servers: servers, fallback: true})
+	}
+	servers := selectDNS(scopes, hosts)
 	if len(servers) == 0 {
 		return configured
 	}
+	// A non-stub resolver in resolv.conf remains an independent fallback.
 	for _, address := range configured {
-		if !isResolvedStub(address) && !seen[address] {
+		if !isResolvedStub(address) {
 			servers = append(servers, address)
 		}
 	}

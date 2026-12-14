@@ -41,6 +41,7 @@ struct ProtectionTarget: Identifiable, Sendable {
 struct ConnectionProof: Equatable, Sendable {
     var addresses: [String] = []
     var issue: ProtectionIssue?
+    var fakeIP = false
     var direct = false
     var observedIPv4: String?
 }
@@ -88,20 +89,6 @@ enum ConnectionPolicy {
         }
         let fallback = usesCountries && !generic.direct && generic.issue == nil ? Set(generic.addresses) : []
         let countries = usesCountries ? await serviceCountries(paths: verifiedPaths, fallback: fallback) : [:]
-        let splitTunnels = Set(verifiedPaths.compactMap { path -> String? in
-            if !path.systemProxy, case .tunnel(let tunnel) = path.route { return tunnel }
-            return nil
-        })
-        let dnsRoutes = await withTaskGroup(of: (String, DNSRoute).self) { group in
-            if blocksOutsideDNS {
-                for tunnel in splitTunnels {
-                    group.addTask { (tunnel, await snapshot.dnsRoute(usingTunnel: tunnel)) }
-                }
-            }
-            var routes: [String: DNSRoute] = [:]
-            for await (tunnel, route) in group { routes[tunnel] = route }
-            return routes
-        }
         guard !Task.isCancelled, await NetworkSnapshot.read() == snapshot,
               SystemProxyConfiguration.read() == proxy else { return nil }
 
@@ -124,12 +111,19 @@ enum ConnectionPolicy {
                 let available = !system || (proxy.isEnabled && target.supportsSystemProxy)
                 if !verified || !available {
                     proof = ConnectionProof(issue: system ? .proxyUnverified : .serviceUnverified)
-                } else if blocksOutsideDNS && !(system ? snapshot.dnsRoute == .viaTunnel : relevant.allSatisfy {
-                    $0.route.interface.flatMap { dnsRoutes[$0] } == .viaTunnel
+                } else if blocksOutsideDNS && !relevant.allSatisfy({ path in
+                    snapshot.dnsRoute(for: [path.host], via: system ? snapshot.ipv4 : path.route) == .viaTunnel
                 }) {
                     proof = ConnectionProof(issue: .unsafeDNS)
                 } else {
-                    proof = ConnectionProof(addresses: Set(relevant.compactMap(\.observedAddress)).sorted())
+                    proof = ConnectionProof(addresses: Set(relevant.compactMap(\.observedAddress)).sorted(),
+                        fakeIP: !system && relevant.contains { $0.remoteAddress.map(AddressEcho.isSynthetic) == true })
+                }
+            } else if blocksOutsideDNS, proof.issue == nil {
+                let domains = hosts(for: target, rule: rule)
+                let route = snapshot.dnsRoute(for: domains, via: snapshot.ipv4)
+                if proof.direct ? route != .viaDirect : route == .outsideTunnel {
+                    proof.issue = .unsafeDNS
                 }
             }
             let access = rule.addressPolicy ?? global
@@ -178,17 +172,19 @@ enum ConnectionPolicy {
         }
         switch route.verify(results) {
         case .confirmed(let addresses):
-            let dnsBlocked = blocksOutsideDNS && (direct ? snapshot.dnsRoute != .viaDirect : snapshot.dnsRoute == .outsideTunnel)
+            let hosts = candidates.compactMap { $0.url.host }.filter { AddressEcho.parse($0) == nil }
+            let dns = snapshot.dnsRoute(for: hosts, via: snapshot.ipv4)
+            let dnsBlocked = blocksOutsideDNS && (direct ? dns != .viaDirect : dns == .outsideTunnel)
             return ConnectionProof(addresses: addresses,
                                    issue: dnsBlocked ? .unsafeDNS : nil,
-                                   direct: direct)
+                                   fakeIP: results.contains(where: \.fakeIP), direct: direct)
         case .disagreement: return ConnectionProof(issue: .disagreement, direct: direct)
         case .insufficientIPv4: return ConnectionProof(issue: .noResponse, direct: direct, observedIPv4: observedIPv4)
         case .insufficientIPv6: return ConnectionProof(issue: .unsafeIPv6, direct: direct, observedIPv4: observedIPv4)
         }
     }
 
-    private static func hosts(for target: ProtectionTarget, rule: ApplicationAccessRule) -> [String] {
+    static func hosts(for target: ProtectionTarget, rule: ApplicationAccessRule) -> [String] {
         guard target.hosts.isEmpty else { return target.hosts }
         return rule.customHost.flatMap(ServicePath.validatedHost).map { [$0] } ?? []
     }

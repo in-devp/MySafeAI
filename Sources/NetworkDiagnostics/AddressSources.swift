@@ -44,6 +44,7 @@ public struct AddressSource: Identifiable, Sendable {
 
     public func parse(_ body: String) -> String? {
         let address = isTrace ? AddressEcho.parseTrace(body) : AddressEcho.parse(body)
+        if let address, AddressEcho.isSynthetic(address) { return nil }
         if let ipVersion, let address, address.contains(":") != (ipVersion == 6) { return nil }
         return address
     }
@@ -134,12 +135,14 @@ public struct AddressCheckResult: Identifiable, Sendable {
     public let source: AddressSource
     public let outcome: Outcome
     public let usedProxy: Bool?
+    public let fakeIP: Bool
     public var id: URL { source.id }
 
-    public init(source: AddressSource, outcome: Outcome, usedProxy: Bool? = nil) {
+    public init(source: AddressSource, outcome: Outcome, usedProxy: Bool? = nil, fakeIP: Bool = false) {
         self.source = source
         self.outcome = outcome
         self.usedProxy = usedProxy
+        self.fakeIP = fakeIP
     }
 }
 

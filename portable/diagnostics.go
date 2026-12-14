@@ -39,19 +39,23 @@ func (r dnsRouteReport) fingerprint() string {
 	return strings.Join(entries, ",")
 }
 
-func dnsRoutes(ctx context.Context, adapter string) dnsRouteReport {
-	result := dnsRouteReport{State: dnsUnknown}
-	servers, err := systemNameServers(ctx)
-	if err != nil || len(servers) == 0 {
-		return result
+func dnsRoutes(ctx context.Context, adapter string, hosts []string) dnsRouteReport {
+	servers, err := systemNameServers(ctx, hosts)
+	if err != nil {
+		return dnsRouteReport{State: dnsUnknown}
 	}
-	unconfirmed := adapter == ""
+	return classifyDNS(ctx, adapter, servers, routeFor)
+}
+
+func classifyDNS(ctx context.Context, adapter string, servers []netip.Addr, lookup func(context.Context, netip.Addr) (string, error)) dnsRouteReport {
+	result := dnsRouteReport{State: dnsUnknown}
+	unconfirmed := adapter == "" || len(servers) == 0
 	for _, server := range servers {
 		entry := dnsRouteEntry{Address: server.String()}
 		if server.IsLoopback() || server.IsUnspecified() || server.IsLinkLocalUnicast() {
 			unconfirmed = true
 		} else {
-			route, err := routeFor(ctx, server)
+			route, err := lookup(ctx, server)
 			entry.Adapter = route
 			if err != nil || route == "" {
 				unconfirmed = true
@@ -95,18 +99,16 @@ func diagnoseLeaks(ctx context.Context, c config) leakDiagnostics {
 	changes := connectionEvents(ctx)
 	result := leakDiagnostics{Proxy: "unknown", ExternalDNS: dnsObservation{Status: "disabled"}}
 	var wait sync.WaitGroup
-	wait.Go(func() {
-		probeIPv6 := false
-		for _, address := range anchors6 {
-			adapter, err := routeFor(ctx, address)
-			probeIPv6 = probeIPv6 || !errors.Is(err, noRoute)
-			if err == nil {
-				result.IPv6Adapter = adapter
-				break
-			}
+	probeIPv6 := false
+	for _, address := range anchors6 {
+		adapter, err := routeFor(ctx, address)
+		probeIPv6 = probeIPv6 || !errors.Is(err, noRoute)
+		if err == nil {
+			result.IPv6Adapter = adapter
+			break
 		}
-		result.Direct = addressProbes(ctx, c, "", probeIPv6, false)
-	})
+	}
+	wait.Go(func() { result.Direct = addressProbes(ctx, c, "", probeIPv6, false) })
 	wait.Go(func() { result.System = addressProbes(ctx, c, "", false, true) })
 	wait.Go(func() {
 		result.IPv4Adapter, _ = routeFor(ctx, anchors4[0])
@@ -114,7 +116,11 @@ func diagnoseLeaks(ctx context.Context, c config) leakDiagnostics {
 		if adapter == "" {
 			adapter = automaticAdapter(ctx)
 		}
-		result.DNS = dnsRoutes(ctx, adapter)
+		hosts := dnsHosts(c, "global", fullTunnel, probeIPv6)
+		for _, target := range c.activeTargets() {
+			hosts = append(hosts, serviceHosts(target.ID, c.Rules[target.ID].Host)...)
+		}
+		result.DNS = dnsRoutes(ctx, adapter, hosts)
 	})
 	if c.ObserveDNS {
 		wait.Go(func() { result.ExternalDNS = observeResolvers(ctx) })

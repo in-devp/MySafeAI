@@ -317,3 +317,9 @@
 "Язык" = "Language";
 "Как в системе" = "System";
 "Применяется сразу к интерфейсу, меню и новым уведомлениям." = "Applies immediately to the interface, menus and new notifications.";
+"Fake-IP · обнаружен" = "Fake-IP · detected";
+"DNS · другой маршрут" = "DNS · different route";
+"DNS · проверьте маршрут" = "DNS · check route";
+"Другой маршрут DNS" = "Different DNS route";
+"DNS использует другой интерфейс. Это может быть второй туннель. Сам маршрут не доказывает утечку." = "DNS uses a different interface, possibly a second tunnel. This route alone does not prove a leak.";
+"Fake-IP обнаружен по адресу соединения. Внешний IP проверен отдельно по HTTPS." = "The connection peer appears to use Fake-IP. The public IP was checked separately over HTTPS.";

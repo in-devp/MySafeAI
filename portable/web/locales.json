@@ -290,7 +290,11 @@
     "Started {value}": "Запущено {value}",
     "Closed {value}": "Закрыто {value}",
     "Включите защиту для запуска команды через MySafeAI.": "Включите защиту для запуска команды через MySafeAI.",
-    "no route": "Маршрут не найден"
+    "no route": "Маршрут не найден",
+    "Fake-IP · обнаружен": "Fake-IP · обнаружен",
+    "Другой интерфейс. Возможен второй туннель": "Другой интерфейс. Возможен второй туннель",
+    "DNS использует другой интерфейс.": "DNS использует другой интерфейс.",
+    "system DNS uses a different interface": "DNS использует другой интерфейс"
   },
   "en": {
     "Язык интерфейса": "Interface language",
@@ -583,6 +587,10 @@
     "Started {value}": "Started {value}",
     "Closed {value}": "Closed {value}",
     "Включите защиту для запуска команды через MySafeAI.": "Enable protection to launch a command through MySafeAI.",
-    "no route": "No route"
+    "no route": "No route",
+    "Fake-IP · обнаружен": "Fake-IP · detected",
+    "Другой интерфейс. Возможен второй туннель": "Different interface, possibly a second tunnel",
+    "DNS использует другой интерфейс.": "DNS uses a different interface.",
+    "system DNS uses a different interface": "System DNS uses a different interface"
   }
 }

@@ -7,9 +7,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -124,7 +126,7 @@ func retryAddressRequest(ctx context.Context, fetch func(context.Context) ([]byt
 
 func parsePublicAddress(value string) (netip.Addr, error) {
 	ip, err := netip.ParseAddr(value)
-	if err != nil || ip.Zone() != "" || ip.Is4In6() || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+	if err != nil || ip.Zone() != "" || ip.Is4In6() || !ip.IsGlobalUnicast() || ip.IsPrivate() || syntheticIP(ip) {
 		return netip.Addr{}, errors.New("invalid public IP response")
 	}
 	return ip, nil
@@ -141,4 +143,19 @@ func traceValue(trace string, key string) (string, error) {
 		return "", fmt.Errorf("invalid trace field %s", key)
 	}
 	return values[0], nil
+}
+
+// Inspect the actual HTTPS peer without a second DNS lookup. A proxy peer
+// says nothing about the destination's address.
+type peerObservation struct{ fake atomic.Bool }
+
+func (p *peerObservation) observe(ctx context.Context, proxy *url.URL) context.Context {
+	if proxy != nil {
+		return ctx
+	}
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+		if addr, ok := info.Conn.RemoteAddr().(*net.TCPAddr); ok {
+			p.fake.Store(syntheticIP(addr.AddrPort().Addr()))
+		}
+	}})
 }

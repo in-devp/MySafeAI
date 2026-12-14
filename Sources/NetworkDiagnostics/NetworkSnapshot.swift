@@ -41,6 +41,7 @@ public enum DefaultRoute: Equatable, Sendable {
 
 public struct DNSResolver: Equatable, Sendable {
     public let interface: String?
+    public let domain: String
     public let isScoped: Bool
     public let servers: [String]
 }
@@ -72,6 +73,28 @@ public enum DNSConfiguration: Equatable, Sendable {
     case available([DNSResolver])
     case unavailable
 
+    private static func normalize(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespaces).lowercased()
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+    }
+
+    /// Unscoped queries follow the longest matching DNS suffix. Keep all ties.
+    public func servers(for hosts: [String]) -> Set<String> {
+        guard case .available(let entries) = self else { return [] }
+        var servers = Set<String>()
+        for host in hosts.isEmpty ? [""] : hosts {
+            let name = Self.normalize(host)
+            let matching = entries.filter {
+                !$0.isScoped && ($0.domain.isEmpty || name == $0.domain || name.hasSuffix("." + $0.domain))
+            }
+            guard let longest = matching.map({ $0.domain.count }).max() else { return [] }
+            for entry in matching where entry.domain.count == longest {
+                servers.formUnion(entry.servers)
+            }
+        }
+        return servers
+    }
+
     public init(output: String, exitCode: Int32) {
         guard exitCode == 0, output.hasPrefix("DNS configuration") else {
             self = .unavailable
@@ -79,6 +102,7 @@ public enum DNSConfiguration: Equatable, Sendable {
         }
 
         var resolvers: [DNSResolver] = []
+        var domain = ""
         var isScoped = false
         var servers: [String] = []
         var interface: String?
@@ -87,13 +111,18 @@ public enum DNSConfiguration: Equatable, Sendable {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("DNS configuration") || line.hasPrefix("resolver #") {
                 if !servers.isEmpty {
-                    resolvers.append(DNSResolver(interface: interface, isScoped: isScoped, servers: servers))
+                    resolvers.append(DNSResolver(interface: interface, domain: domain, isScoped: isScoped, servers: servers))
                 }
+                domain = ""
                 servers = []
                 interface = nil
                 if line.hasPrefix("DNS configuration") {
                     isScoped = line == "DNS configuration (for scoped queries)"
                 }
+            } else if let colon = line.firstIndex(of: ":"),
+                      line[..<colon].trimmingCharacters(in: .whitespaces) == "domain" {
+                // A search suffix alone does not restrict a default resolver.
+                domain = Self.normalize(String(line[line.index(after: colon)...]))
             } else if line.hasPrefix("nameserver["), let delimiter = line.firstIndex(of: ":"),
                       let address = line[line.index(after: delimiter)...].split(separator: "%").first,
                       let ip = AddressEcho.parse(String(address)) {
@@ -105,7 +134,7 @@ public enum DNSConfiguration: Equatable, Sendable {
         }
 
         if !servers.isEmpty {
-            resolvers.append(DNSResolver(interface: interface, isScoped: isScoped, servers: servers))
+            resolvers.append(DNSResolver(interface: interface, domain: domain, isScoped: isScoped, servers: servers))
         }
         self = .available(resolvers)
     }
@@ -117,13 +146,16 @@ public struct NetworkSnapshot: Equatable, Sendable {
     public let dns: DNSConfiguration
     public let dnsRoute: DNSRoute
     public let router: String?
+    private let dnsPaths: [String: DefaultRoute]
 
     public init(ipv4: DefaultRoute, ipv6: DefaultRoute, dns: DNSConfiguration, dnsRoute: DNSRoute = .unknown,
-                router: String? = nil) {
+                router: String? = nil, dnsPaths: [String: DefaultRoute] = [:]) {
         self.ipv4 = ipv4
         self.ipv6 = ipv6
         self.dns = dns
-        self.dnsRoute = dnsRoute
+        self.dnsPaths = dnsPaths
+        self.dnsRoute = dnsPaths.isEmpty ? dnsRoute : DNSRoute(connection: ipv4,
+            routes: dns.servers(for: []).map { dnsPaths[$0] ?? .unavailable })
         self.router = router
     }
 
@@ -135,13 +167,12 @@ public struct NetworkSnapshot: Equatable, Sendable {
         let v4Result = await v4
         let ipv4 = DefaultRoute(output: v4Result.output, exitCode: v4Result.exitCode)
         let configuration = DNSConfiguration(output: result.output, exitCode: result.exitCode)
-        let dnsRoute = await assessDNS(configuration, ipv4: ipv4)
+        let paths = await readDNSPaths(configuration)
         return await Self(
             ipv4: ipv4,
             ipv6: v6,
             dns: configuration,
-            dnsRoute: dnsRoute,
-            router: routerFingerprint(route: ipv4, output: v4Result.output)
+            router: routerFingerprint(route: ipv4, output: v4Result.output), dnsPaths: paths
         )
     }
 
@@ -150,9 +181,16 @@ public struct NetworkSnapshot: Equatable, Sendable {
         return await readRoute(family: ip.contains(":") ? "-inet6" : "-inet", destination: ip)
     }
 
-    public func dnsRoute(usingTunnel tunnel: String) async -> DNSRoute {
-        if ipv4 == .tunnel(tunnel) { return dnsRoute }
-        return await Self.assessDNS(dns, ipv4: .tunnel(tunnel))
+    public func dnsRoute(for hosts: [String], via route: DefaultRoute) -> DNSRoute {
+        if dnsPaths.isEmpty, route == ipv4 { return dnsRoute }
+        // Preserve positive evidence of an outside route even if another name
+        // has no resolver. Missing evidence alone stays unknown.
+        let routes = (hosts.isEmpty ? [""] : hosts).flatMap { host -> [DefaultRoute] in
+            let servers = dns.servers(for: [host])
+            if servers.isEmpty { return [.unavailable] }
+            return servers.map { dnsPaths[$0] ?? .unavailable }
+        }
+        return DNSRoute(connection: route, routes: routes)
     }
 
     private static func routerFingerprint(route: DefaultRoute, output: String) -> String? {
@@ -177,18 +215,16 @@ public struct NetworkSnapshot: Equatable, Sendable {
         return await readRoute(family: "-inet6", destination: "2606:4700:4700::1111")
     }
 
-    private static func assessDNS(_ config: DNSConfiguration, ipv4: DefaultRoute) async -> DNSRoute {
-        guard ipv4.interface != nil, case .available(let resolvers) = config else { return .unknown }
+    private static func readDNSPaths(_ config: DNSConfiguration) async -> [String: DefaultRoute] {
+        guard case .available(let resolvers) = config else { return [:] }
         let servers = Set(resolvers.filter { !$0.isScoped }.flatMap(\.servers))
-        return await withTaskGroup(of: DefaultRoute.self) { group in
+        return await withTaskGroup(of: (String, DefaultRoute).self) { group in
             for server in servers {
-                group.addTask {
-                    await readRoute(family: server.contains(":") ? "-inet6" : "-inet", destination: server)
-                }
+                group.addTask { (server, await route(to: server)) }
             }
-            var routes: [DefaultRoute] = []
-            for await route in group { routes.append(route) }
-            return DNSRoute(connection: ipv4, routes: routes)
+            var paths: [String: DefaultRoute] = [:]
+            for await (server, route) in group { paths[server] = route }
+            return paths
         }
     }
 
@@ -217,6 +253,19 @@ public struct NetworkSnapshot: Equatable, Sendable {
 }
 
 public enum AddressEcho {
+    // A range match is a hint about the peer, never evidence of a trusted exit.
+    public static func isSynthetic(_ address: String) -> Bool {
+        guard let ip = parse(address) else { return false }
+        if ip.hasPrefix("::ffff:") { return isSynthetic(String(ip.dropFirst(7))) }
+        if ip.contains(":") {
+            var v6 = in6_addr()
+            guard inet_pton(AF_INET6, ip, &v6) == 1 else { return false }
+            return withUnsafeBytes(of: v6) { $0.starts(with: [0x20, 1, 0, 2, 0, 0]) }
+        }
+        let parts = ip.split(separator: ".")
+        return (parts[0] == "198" && (parts[1] == "18" || parts[1] == "19")) || (Int(parts[0]) ?? 0) >= 240
+    }
+
     public static func endpoint(_ input: String) -> URL? {
         guard var parts = URLComponents(string: input.trimmingCharacters(in: .whitespacesAndNewlines)),
               parts.scheme?.lowercased() == "https", let host = parts.host, !host.isEmpty,

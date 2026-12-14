@@ -42,3 +42,23 @@ func TestAdapterNameServers(t *testing.T) {
 		t.Fatalf("servers = %v, want %v", got, want)
 	}
 }
+
+func TestNRPTScopeAndExclusions(t *testing.T) {
+	defaults := []netip.Addr{netip.MustParseAddr("192.0.2.53")}
+	rules := nrptScopes([]string{"."}, 8, "198.18.0.2; 198.18.0.3", defaults)
+	rules = append(rules, nrptScopes([]string{".corp.example", "api.openai.com"}, 8, "172.28.1.1", defaults)...)
+	rules = append(rules, nrptScopes([]string{"exclude.corp.example"}, 0, "", defaults)...)
+	rules = append(rules, nrptScopes([]string{"unsupported.corp.example"}, 4, "", defaults)...)
+	if got := selectDNS(rules, []string{"chatgpt.com"}); len(got) != 2 || got[0].String() != "198.18.0.2" {
+		t.Fatal(got)
+	}
+	if got := selectDNS(rules, []string{"api.openai.com", "x.corp.example"}); len(got) != 1 || got[0].String() != "172.28.1.1" {
+		t.Fatal(got)
+	}
+	if got := selectDNS(rules, []string{"exclude.corp.example"}); !slices.Equal(got, defaults) {
+		t.Fatal(got)
+	}
+	if got := selectDNS(rules, []string{"unsupported.corp.example"}); len(got) != 0 {
+		t.Fatal(got)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -41,13 +42,14 @@ func verifyTarget(ctx context.Context, c config, target string) report {
 	c, rule := c.forTarget(target)
 	path, err := findConnectionPath(ctx, c, rule.Mode, target)
 	if err != nil {
+		r.DNSBlocked = errors.Is(err, errDNSUnconfirmed) || errors.Is(err, errDNSOutside)
 		r.Reason = err.Error()
 		return r
 	}
 	r.Adapter, r.IPv6, r.Mode, r.routeKey = path.adapter, path.ipv6, string(path.mode), path.key
 	var countries map[string]string
 	if path.mode == fullTunnel || path.mode == directRoute {
-		r.Probes = addressProbes(ctx, c, path.adapter, path.ipv6, false)
+		r.Probes = sharedAddressProbes(ctx, c, path)
 		r.IPs, err = verifiedAddresses(r.Probes, path.ipv6)
 	} else {
 		r.Probes, r.IPs, countries, err = probeServicePaths(ctx, path)
@@ -105,6 +107,9 @@ func findConnectionPath(ctx context.Context, c config, mode connectionMode, targ
 			mode, path.mode, path.adapter = directRoute, directRoute, iface.Name
 		}
 	}
+	if mode == systemProxy && path.adapter == "" && c.BlockOutsideDNS {
+		path.adapter = automaticAdapter(ctx)
+	}
 	if path.adapter == "" && mode != systemProxy {
 		path.adapter = automaticAdapter(ctx)
 		if path.adapter == "" {
@@ -156,10 +161,15 @@ func findConnectionPath(ctx context.Context, c config, mode connectionMode, targ
 		}
 	}
 	if c.BlockOutsideDNS {
-		dns := dnsRoutes(ctx, path.adapter)
+		hosts := dnsHosts(c, target, mode, path.ipv6)
+		identity = append(identity, hosts...)
+		dns := dnsRoutes(ctx, path.adapter, hosts)
 		path.dnsVerified = dns.State == dnsTunnel
 		if !path.dnsVerified && mode != directRoute {
-			return path, errors.New("system DNS route through the VPN is unconfirmed")
+			if dns.State == dnsOutside {
+				return path, errDNSOutside
+			}
+			return path, errDNSUnconfirmed
 		}
 		identity = append(identity, dns.State, dns.fingerprint())
 	}
@@ -226,7 +236,8 @@ func probeServicePaths(ctx context.Context, path connectionPath) ([]probe, []str
 		if path.mode == systemProxy {
 			adapter = ""
 		}
-		body, err := fetchHTTPS(ctx, serviceEndpoint(host).String(), "", adapter, path.proxies[host], 4096)
+		var peer peerObservation
+		body, err := fetchHTTPS(peer.observe(ctx, path.proxies[host]), serviceEndpoint(host).String(), "", adapter, path.proxies[host], 4096)
 		if err != nil {
 			return probes, nil, nil, fmt.Errorf("%s did not confirm its service route: %w", host, err)
 		}
@@ -238,7 +249,7 @@ func probeServicePaths(ctx context.Context, path connectionPath) ([]probe, []str
 			return probes, nil, nil, fmt.Errorf("%s did not report a valid service exit IP", host)
 		}
 		address = ip.String()
-		probes = append(probes, probe{Name: host, IP: address})
+		probes = append(probes, probe{Name: host, IP: address, FakeIP: peer.fake.Load()})
 		if !slices.Contains(ips, address) {
 			ips = append(ips, address)
 		}
@@ -304,9 +315,11 @@ func probeAddresses(ctx context.Context, pending []provider, adapter string, sys
 			}
 			if err == nil {
 				var ip netip.Addr
-				ip, err = queryVia(ctx, p, adapter, proxy)
+				var peer peerObservation
+				ip, err = queryVia(peer.observe(ctx, proxy), p, adapter, proxy)
 				if err == nil {
 					item.IP = ip.String()
+					item.FakeIP = peer.fake.Load()
 					item.usedProxy = proxy != nil
 				}
 			}
@@ -391,4 +404,31 @@ func networkAllows(c config, fingerprint string, ips []string) bool {
 		}
 	}
 	return false
+}
+
+var errDNSOutside = errors.New("system DNS uses a different interface")
+var errDNSUnconfirmed = errors.New("system DNS route through the VPN is unconfirmed")
+
+// Only identical public-IP requests in one watcher tick share a result.
+// DNS decisions, allowlists and subsequent route checks stay per application.
+type probeBatchKey struct{}
+type probeBatch struct {
+	ctx      context.Context
+	requests sync.Map
+}
+type probeRequest struct {
+	adapter string
+	ipv6    bool
+}
+
+func sharedAddressProbes(ctx context.Context, c config, path connectionPath) []probe {
+	batch, _ := ctx.Value(probeBatchKey{}).(*probeBatch)
+	if batch == nil {
+		return addressProbes(ctx, c, path.adapter, path.ipv6, false)
+	}
+	key := probeRequest{path.adapter, path.ipv6}
+	run, _ := batch.requests.LoadOrStore(key, sync.OnceValue(func() []probe {
+		return addressProbes(batch.ctx, c, path.adapter, path.ipv6, false)
+	}))
+	return run.(func() []probe)()
 }

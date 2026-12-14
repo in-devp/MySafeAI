@@ -125,10 +125,11 @@ public struct LeakCheckReport: Sendable {
     public let system: [AddressCheckResult]
     public let ipv6: [AddressCheckResult]
     public let dns: DNSObservation
+    private let serviceHosts: [String]
 
     public init(date: Date = .now, snapshot: NetworkSnapshot, proxy: SystemProxyConfiguration,
                 direct: [AddressCheckResult], system: [AddressCheckResult],
-                ipv6: [AddressCheckResult], dns: DNSObservation) {
+                ipv6: [AddressCheckResult], dns: DNSObservation, serviceHosts: [String] = []) {
         self.date = date
         self.snapshot = snapshot
         self.proxy = proxy
@@ -136,6 +137,7 @@ public struct LeakCheckReport: Sendable {
         self.system = system
         self.ipv6 = ipv6
         self.dns = dns
+        self.serviceHosts = serviceHosts
     }
 
     public var findings: [LeakFinding] {
@@ -230,13 +232,15 @@ public struct LeakCheckReport: Sendable {
     }
 
     private var dnsRouteFinding: LeakFinding {
-        switch snapshot.dnsRoute {
+        let sources = (direct + ipv6).compactMap { $0.source.url.host }.filter { AddressEcho.parse($0) == nil }
+        let hosts = Array(Set([""] + sources + serviceHosts))
+        return switch snapshot.dnsRoute(for: hosts, via: snapshot.ipv4) {
         case .viaTunnel:
             .init(id: "dnsRoute", title: L10n.text("Маршруты DNS"), value: L10n.text("Через туннель"),
                   detail: L10n.text("Основные DNS-серверы доступны через VPN-интерфейс."), level: .good)
         case .outsideTunnel:
-            .init(id: "dnsRoute", title: L10n.text("Маршруты DNS"), value: L10n.text("Есть путь вне VPN"),
-                  detail: L10n.text("Включите DNS через туннель в VPN-клиенте. MySafeAI может ставить приложения на паузу при таком маршруте."),
+            .init(id: "dnsRoute", title: L10n.text("Маршруты DNS"), value: L10n.text("Другой маршрут DNS"),
+                  detail: L10n.text("DNS использует другой интерфейс. Это может быть второй туннель. Сам маршрут не доказывает утечку."),
                   level: .warning)
         case .viaDirect:
             .init(id: "dnsRoute", title: L10n.text("Маршруты DNS"), value: L10n.text("Через текущую сеть"),

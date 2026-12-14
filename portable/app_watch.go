@@ -33,6 +33,7 @@ type watchedApp struct {
 }
 
 type watchStatus struct {
+	FakeIP           bool              `json:"fakeIP,omitempty"`
 	State            string            `json:"state"`
 	Message          string            `json:"message,omitempty"`
 	Apps             []watchedApp      `json:"apps"`
@@ -296,8 +297,12 @@ func (checks *watchChecks) reset(parent context.Context, generation uint64, c co
 		effective, rule := c.forTarget(item.ID)
 		key := item.ID
 		if rule.Mode == automaticMode || rule.Mode == fullTunnel {
+			var scope string
+			if effective.BlockOutsideDNS {
+				scope = fmt.Sprint(serviceHosts(item.ID, rule.Host))
+			}
 			effective.Rules = nil
-			key = string(rule.Mode) + policyFingerprint(effective)
+			key = string(rule.Mode) + policyFingerprint(effective) + scope
 		}
 		job := checks.proofs[key]
 		if job == nil {
@@ -309,12 +314,19 @@ func (checks *watchChecks) reset(parent context.Context, generation uint64, c co
 }
 
 func (checks *watchChecks) scheduleProofs(c config, now time.Time) {
+	var batch *probeBatch
 	for key, job := range checks.proofs {
 		if job.busy || now.Before(job.next) {
 			continue
 		}
 		job.busy, job.next = true, now.Add(proofRefreshInterval)
 		ctx, generation, targets := checks.ctx, checks.generation, job.targets
+		if c.BlockOutsideDNS {
+			if batch == nil {
+				batch = &probeBatch{ctx: ctx}
+			}
+			ctx = context.WithValue(ctx, probeBatchKey{}, batch)
+		}
 		go func() {
 			r := checks.verify(ctx, c, targets[0])
 			result := watchCheckResult{generation: generation, key: key, targets: targets,
@@ -433,6 +445,7 @@ func (w *appWatch) browserStatus(status *watchStatus, now time.Time, configErr e
 	status.BrowserAllowed = false
 	status.BrowserPolicyKey = policyFingerprint(w.policy)
 	proof := w.proofs["global"]
+	status.FakeIP = slices.ContainsFunc(proof.Probes, func(p probe) bool { return p.FakeIP })
 	status.BrowserCheckedAt = proof.checked
 	status.BrowserReason = proof.Reason
 	if configErr != nil {
@@ -532,6 +545,11 @@ func (w *appWatch) reconcile(ctx context.Context, now time.Time, targets []appTa
 	}
 	for _, target := range targets {
 		if app, ok := byTarget[target.ID]; ok {
+			proof := w.proofs[target.ID]
+			status.FakeIP = status.FakeIP || slices.ContainsFunc(proof.Probes, func(p probe) bool { return p.FakeIP })
+			if proof.DNSBlocked && status.Message == "" {
+				status.Message = dnsStatusMessage(proof)
+			}
 			status.Apps = append(status.Apps, app)
 		}
 	}
@@ -543,8 +561,8 @@ func (w *appWatch) reconcile(ctx context.Context, now time.Time, targets []appTa
 		} else if proof.Trusted {
 			status.State, status.CheckedAt = "protected", proof.checked
 		}
-		if proof.DNSBlocked {
-			status.Message = "Маршрут DNS через текущую сеть не подтверждён."
+		if proof.DNSBlocked && status.Message == "" {
+			status.Message = dnsStatusMessage(proof)
 		}
 	}
 	if w.policy.Notifications && wasPaused != (len(w.pauses) != 0) {
@@ -750,4 +768,11 @@ func approvalFor(c config, target string, proof report) (pendingApproval, bool) 
 		IPs: proof.IPs, Mode: proof.Mode, ProbeTarget: target, RouteKey: proof.routeKey, PolicyKey: policyFingerprint(c),
 		DNSBlocked: proof.DNSBlocked,
 	}, true
+}
+
+func dnsStatusMessage(proof policyProof) string {
+	if proof.Reason == errDNSOutside.Error() {
+		return "DNS использует другой интерфейс."
+	}
+	return "Маршрут DNS через текущую сеть не подтверждён."
 }

@@ -339,7 +339,8 @@ final class MonitorModel {
                 return
             }
             let report = LeakCheckReport(snapshot: after, proxy: proxy, direct: values.0,
-                                         system: values.1, ipv6: values.2, dns: values.3)
+                                         system: values.1, ipv6: values.2, dns: values.3,
+                                         serviceHosts: protection.diagnosticDNSHosts)
             leakReport = report
             addressResults = report.direct
             protection.journal.append(.checked, detail: report.summary)
