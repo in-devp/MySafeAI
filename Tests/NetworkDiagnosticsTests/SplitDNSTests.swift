@@ -1,6 +1,5 @@
 import Testing
 import NetworkDiagnostics
-@testable import MySafeAI
 
 @Test func splitResolversFollowDomainBoundariesAndTheMostSpecificRule() {
     let dns = DNSConfiguration(output: """
@@ -46,4 +45,21 @@ import NetworkDiagnostics
         #expect(!AddressEcho.isSynthetic(ip))
     }
     #expect(BuiltInAddressSource.ipify.source.parse("203.0.113.8") == "203.0.113.8")
+}
+
+@Test func splitDNSReportsUnknownAndOutsidePathsSeparately() {
+    let dns = DNSConfiguration(output: """
+    DNS configuration
+    resolver #1
+      domain : company.example
+      nameserver[0] : 240.0.0.2
+    """, exitCode: 0)
+    let route = DefaultRoute.tunnel("utun7")
+    let snapshot = NetworkSnapshot(ipv4: route, ipv6: .missing, dns: dns,
+                                   dnsPaths: ["240.0.0.2": .other("en0")])
+    #expect(snapshot.dnsRoute == .unknown)
+    #expect(snapshot.dnsRoute(for: ["company.example", "chatgpt.com"], via: route) == .outsideTunnel)
+    let report = LeakCheckReport(snapshot: snapshot, proxy: .init(modes: []),
+                                direct: [], system: [], ipv6: [], dns: .disabled, serviceHosts: ["company.example"])
+    #expect(report.findings.first { $0.id == "dnsRoute" }?.level == .warning)
 }

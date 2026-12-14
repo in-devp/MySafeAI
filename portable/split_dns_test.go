@@ -66,3 +66,45 @@ func TestDNSChecksDoNotReuseAnotherAppsProof(t *testing.T) {
 		t.Fatal("merged unrelated DNS policies", len(checks.proofs))
 	}
 }
+
+func TestDNSHostsFollowTargetAndActualProviders(t *testing.T) {
+	hosts := dnsHosts(config{}, "codex-cli", automaticMode, true)
+	if !slices.Equal(hosts, []string{"chatgpt.com", "api.openai.com", "api.ipify.org", "api6.ipify.org"}) {
+		t.Fatal(hosts)
+	}
+	if got := dnsHosts(config{}, "claude-code", serviceTunnel, false); !slices.Equal(got, []string{"claude.ai", "api.anthropic.com"}) {
+		t.Fatal(got)
+	}
+	if got := dnsHosts(config{DisabledSources: []string{"ipify"}}, "global", fullTunnel, false); !slices.Equal(got, []string{""}) {
+		t.Fatal(got)
+	}
+	if got := dnsHosts(config{Rules: map[string]appConnectionRule{"app": {Host: "service.example"}}}, "app", directRoute, false); !slices.Equal(got, []string{"service.example", "api.ipify.org"}) {
+		t.Fatal(got)
+	}
+	if got := selectDNS([]dnsScope{{fallback: true}}, nil); len(got) != 0 {
+		t.Fatal(got)
+	}
+}
+
+func TestDNSRouteEvidenceDoesNotTrustSyntheticAddressesByRange(t *testing.T) {
+	lookup := func(_ context.Context, ip netip.Addr) (string, error) {
+		switch ip.String() {
+		case "198.18.0.2":
+			return "tun0", nil
+		case "240.0.0.4":
+			return "eth0", nil
+		case "192.0.2.3":
+			return "tun1", nil
+		default:
+			return "", noRoute
+		}
+	}
+	for _, tc := range []struct{ ip, state string }{
+		{"198.18.0.2", dnsTunnel}, {"240.0.0.4", dnsOutside}, {"192.0.2.3", dnsOutside}, {"127.0.0.1", dnsUnknown}, {"::1", dnsUnknown}, {"203.0.113.1", dnsUnknown},
+	} {
+		got := classifyDNS(t.Context(), "tun0", []netip.Addr{netip.MustParseAddr(tc.ip)}, lookup)
+		if got.State != tc.state {
+			t.Fatal(tc, got)
+		}
+	}
+}
