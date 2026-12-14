@@ -101,11 +101,19 @@ jobs:
             install -m 755 ../dist/freebsd/mysafeai /tmp/mysafeai-freebsd
             install -m 755 ../scripts/test-desktop-tray.sh /tmp/mysafeai-tray-check
             su builder -c '
+              set -e
               export PATH=/usr/local/bin:/usr/bin:/bin
-              Xvfb :99 -screen 0 1024x768x24 -nolisten tcp &
+              # Keep the display alive between the smoke app and xfwm4.
+              Xvfb :99 -screen 0 1024x768x24 -nolisten tcp -noreset &
               display_pid=$!
               trap "kill $display_pid" EXIT
-              sleep 1
+              attempts=0
+              until DISPLAY=:99 xdotool getdisplaygeometry >/dev/null 2>&1; do
+                kill -0 "$display_pid" || exit 1
+                attempts=$((attempts + 1))
+                [ "$attempts" -lt 50 ] || exit 1
+                sleep 0.2
+              done
               DISPLAY=:99 dbus-run-session -- /tmp/mysafeai-freebsd _smoke-ui
               DISPLAY=:99 dbus-run-session -- /tmp/mysafeai-tray-check /tmp/mysafeai-freebsd
             '
