@@ -19,6 +19,10 @@ MySafeAI is free, open source, and runs locally. No account or hosted control se
 
 Browser extensions: [Chrome / Edge / Brave / Chromium](https://github.com/in-devp/MySafeAI/releases/latest/download/MySafeAI-Browser-Chromium.zip) · [Firefox](https://github.com/in-devp/MySafeAI/releases/latest/download/MySafeAI-Browser-Firefox.zip). Installation is currently manual. The unsigned Firefox build can be loaded temporarily for one browser session; permanent installation in regular Firefox requires Mozilla signing.
 
+## What's new in 0.4.8
+
+On macOS, go to **Settings → Menu bar**, enable **Show public IP in the menu bar** and choose IPv4 or IPv6. Right-click the icon to copy the address or see the last successful check time. [Release notes](docs/releases/0.4.8.md).
+
 ## What's new in 0.4.7
 
 MySafeAI identifies common Fake-IP peers and verifies the public IP separately. Explicit split DNS rules keep unrelated corporate domains out of AI service checks. [Platform support and limitations](docs/releases/0.4.7.md).
