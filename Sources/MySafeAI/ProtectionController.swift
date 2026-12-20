@@ -67,6 +67,7 @@ final class ProtectionController {
     private(set) var selectionError = false
     private(set) var addressState: AddressState = .checking
     private(set) var lastObservedAddress: String?
+    private(set) var menuBarAddress = MenuBarAddress()
     struct Approval: Equatable {
         let addresses: [String]
         let directTarget: String?
@@ -455,10 +456,11 @@ final class ProtectionController {
                 rules: [:], global: global, networks: networks, blocksOutsideDNS: dns)
         }) { [weak self] in
             guard let self else { return }
-            guard self.browserVerification.value != nil else {
+            guard let result = self.browserVerification.value else {
                 self.networkChanged()
                 return
             }
+            self.menuBarAddress.record(result.base)
             self.updateAddressPresentation()
             if self.isEnabled, self.enabledPolicyIDs.isEmpty, ManagedCommand.active().isEmpty {
                 let issue = self.browserVerification.value?.decisions[ProtectionTarget.browser.id]?.issue
@@ -471,6 +473,9 @@ final class ProtectionController {
 
     private func apply(_ result: ConnectionAssessment) {
         assessment = result
+        // When the independent browser check is active it owns the generic
+        // reading, so slow per-app probes cannot restore an older IP.
+        if !isEnabled || !browserProtectionEnabled { menuBarAddress.record(result.base) }
         updateAddressPresentation()
         guard isEnabled else { return }
         allowedTargets = Set(result.decisions.compactMap { id, proof in proof.issue == nil ? id : nil })
@@ -691,6 +696,7 @@ final class ProtectionController {
         verification = nil
         verifiedCommands = []
         guard !preservingCurrentPolicy else { return }
+        menuBarAddress.invalidate()
         browserVerification.invalidate()
         allowedTargets = []
         assessment = nil

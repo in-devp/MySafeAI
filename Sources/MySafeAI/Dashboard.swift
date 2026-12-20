@@ -631,6 +631,8 @@ private struct AddressSettings: View {
     let setTrayOnly: @MainActor @Sendable (Bool) -> Void
     @State private var draft = ""
     @AppStorage("trayOnly") private var trayOnly = false
+    @AppStorage(MenuBarPreferences.enabledKey) private var showMenuBarIP = false
+    @AppStorage(MenuBarPreferences.familyKey) private var menuBarFamily = MenuBarFamily.ipv4
     @AppStorage(L10n.preferenceKey) private var language = "system"
 
     var body: some View {
@@ -648,6 +650,26 @@ private struct AddressSettings: View {
                 .padding(9)
             } hint: {
                 Text(L10n.text("Применяется сразу к интерфейсу, меню и новым уведомлениям."))
+            }
+
+            section(L10n.text("Строка меню")) {
+                switchRow(L10n.text("Показывать внешний IP в строке меню"), icon: "menubar.rectangle",
+                          value: showMenuBarIP) { showMenuBarIP = $0 }
+                if showMenuBarIP {
+                    PanelGroupDivider(inset: 44)
+                    Picker(L10n.text("Версия IP"), selection: $menuBarFamily) {
+                        ForEach(MenuBarFamily.allCases, id: \.self) { family in
+                            Text(verbatim: family.rawValue).tag(family)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(9)
+                }
+            } hint: {
+                if showMenuBarIP {
+                    Text(L10n.text("Нажмите значок правой кнопкой, чтобы скопировать IP. «IP ?» означает, что адрес не подтверждён."))
+                    Text(model.protection.menuBarAddress[menuBarFamily].timeLabel)
+                }
             }
 
             section(L10n.text("Поведение защиты")) {

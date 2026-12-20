@@ -9,6 +9,7 @@ final class MonitorModel {
     private static let addressSettingsKey = "addressSources"
     private static let dnsObservationKey = "observesDNSExternally"
 
+    var menuBarPreferences = MenuBarPreferences()
     private(set) var snapshot: NetworkSnapshot?
     private(set) var lastCheck: Date?
     private(set) var addressResults: [AddressCheckResult] = []

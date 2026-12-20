@@ -10,6 +10,7 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private let model = MonitorModel()
     private let popover = NSPopover()
     private var statusItem: NSStatusItem?
+    private var addressMenu: NSMenu?
     private var offeredApproval: ProtectionController.Approval?
     private var approvalPanel: NSPanel?
     private var desktopWindow: NSWindow?
@@ -78,13 +79,14 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         statusItem = item
         item.button?.target = self
         item.button?.action = #selector(togglePopover)
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         observeProtectionStatus()
 
         installMenu()
         languageObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.refreshLanguage() }
+            Task { @MainActor in self?.refreshPreferences() }
         }
         if smokeWindow {
             showDesktopWindow()
@@ -98,6 +100,21 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                     print("The Dock did not load the bundled MySafeAI icon")
                     exit(1)
                 }
+                guard let item = self.statusItem, let button = item.button else { exit(1) }
+                let verified = MenuBarAddress.Reading(address: "2001:db8::42", lastSuccess: .now)
+                self.renderStatus(label: "MySafeAI", reading: verified)
+                guard button.title == verified.address, button.image != nil, button.imagePosition == .imageLeading,
+                      self.makeAddressMenu(verified).items.last?.isEnabled == true else { exit(1) }
+                let stale = MenuBarAddress.Reading(lastSuccess: verified.lastSuccess)
+                self.renderStatus(label: "MySafeAI", reading: stale)
+                guard button.title == "IP ?", self.makeAddressMenu(stale).items.last?.isEnabled == false,
+                      button.toolTip?.contains(stale.timeLabel) == true else { exit(1) }
+                self.renderStatus(label: "MySafeAI", reading: nil)
+                guard button.title.isEmpty, button.image != nil, button.imagePosition == .imageOnly else {
+                    print("Could not restore the icon-only status button", button.imagePosition.rawValue)
+                    exit(1)
+                }
+                print("Menu bar IP, stale state, copy availability and icon-only mode passed")
                 self.setTrayOnly(true)
                 guard self.desktopWindow?.isVisible == false, NSApp.activationPolicy() == .accessory else { exit(1) }
                 self.popover.close()
@@ -186,7 +203,7 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             let title = model.protection.protectionPausedUntil == nil ? status.title : L10n.text("Пауза защиты")
             let label = needsApproval ? L10n.text("MySafeAI · Подтвердить IP") : "MySafeAI · \(title)"
             statusItem?.button?.image = BrandMark.menuIcon(needsApproval ? .warning : indicator, label: label)
-            statusItem?.button?.toolTip = label
+            renderStatus(label: label, reading: currentReading)
             if (status == .trusted && pending == nil) || status == .off || (pending != nil && !needsApproval) {
                 offeredApproval = nil
                 if approvalPanel?.isVisible == true {
@@ -204,7 +221,9 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
     }
 
-    private func refreshLanguage() {
+    private func refreshPreferences() {
+        let preferences = MenuBarPreferences()
+        if preferences != model.menuBarPreferences { model.menuBarPreferences = preferences }
         guard displayedLanguage != L10n.language else { return }
         displayedLanguage = L10n.language
         installMenu()
@@ -213,11 +232,55 @@ final class MySafeAIApp: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             protection.pendingApproval != protection.declinedApproval
         let title = protection.protectionPausedUntil == nil ? protection.status.title : L10n.text("Пауза защиты")
         let label = needsApproval ? L10n.text("MySafeAI · Подтвердить IP") : "MySafeAI · \(title)"
-        statusItem?.button?.toolTip = label
         statusItem?.button?.image?.accessibilityDescription = label
+        renderStatus(label: label, reading: currentReading)
+    }
+
+    private var currentReading: MenuBarAddress.Reading? {
+        let preferences = model.menuBarPreferences
+        return preferences.enabled ? model.protection.menuBarAddress[preferences.family] : nil
+    }
+
+    private func renderStatus(label: String, reading: MenuBarAddress.Reading?) {
+        guard let item = statusItem, let button = item.button else { return }
+        let title = reading?.title ?? ""
+        if title != button.title {
+            addressMenu?.cancelTracking()
+            item.length = reading == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
+            // Assigning a title can reset the status button's image position.
+            button.title = title
+            button.imagePosition = reading == nil ? .imageOnly : .imageLeading
+        }
+        button.toolTip = reading.map { "\(label)\n\($0.timeLabel)" } ?? label
+    }
+
+    private func makeAddressMenu(_ reading: MenuBarAddress.Reading) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(withTitle: reading.title, action: nil, keyEquivalent: "").isEnabled = false
+        menu.addItem(withTitle: reading.timeLabel, action: nil, keyEquivalent: "").isEnabled = false
+        menu.addItem(.separator())
+        let copy = menu.addItem(withTitle: L10n.text("Скопировать IP"), action: #selector(copyIP), keyEquivalent: "")
+        copy.target = self
+        copy.representedObject = reading.address
+        copy.isEnabled = reading.address != nil
+        return menu
+    }
+
+    @objc private func copyIP(_ sender: NSMenuItem) {
+        currentReading?.copy(matching: sender.representedObject as? String, to: .general)
     }
 
     @objc private func togglePopover(_ sender: NSStatusBarButton) {
+        if let event = NSApp.currentEvent,
+           event.type == .rightMouseUp || event.modifierFlags.contains(.control),
+           let reading = currentReading {
+            let menu = makeAddressMenu(reading)
+            addressMenu = menu
+            defer { addressMenu = nil }
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
+            return
+        }
         if approvalPanel?.isVisible == true {
             approvalPanel?.makeKeyAndOrderFront(nil)
             return

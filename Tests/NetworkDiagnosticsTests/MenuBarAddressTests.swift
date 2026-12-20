@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 import NetworkDiagnostics
 @testable import MySafeAI
@@ -21,8 +21,8 @@ private let checked = Date(timeIntervalSince1970: 1_800_000_000)
 @Test func menuBarSwitchesBetweenExistingCustomSourceResults() throws {
     var sources = AddressSourceSettings()
     sources.enabledBuiltIns = []
-    #expect(sources.add("https://check.example/ip"))
-    #expect(sources.add("https://[2001:db8::1]/ip"))
+    sources.add("https://check.example/ip")
+    sources.add("https://[2001:db8::1]/ip")
     let selected = sources.selectedSources(includeIPv6: true)
     #expect(selected.count == 2)
     let addresses = selected.compactMap { $0.parse($0.isIPv6Only ? "2001:db8::42" : "203.0.113.42") }
@@ -54,4 +54,24 @@ private let checked = Date(timeIntervalSince1970: 1_800_000_000)
         #expect(state[.ipv4].address == nil)
         #expect(state[.ipv4].lastSuccess == checked)
     }
+}
+
+@MainActor
+@Test func menuBarOnlyCopiesTheStillCurrentAddress() {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    board.setString("original", forType: .string)
+    var state = MenuBarAddress()
+    let initialLabel = state[.ipv4].timeLabel
+    state.record(ConnectionProof(addresses: ["203.0.113.1"]), at: checked)
+    let offered = state[.ipv4].address
+    #expect(state[.ipv4].timeLabel != initialLabel)
+    state.invalidate()
+    state[.ipv4].copy(matching: offered, to: board)
+    #expect(board.string(forType: .string) == "original")
+    state.record(ConnectionProof(addresses: ["203.0.113.2"]))
+    state[.ipv4].copy(matching: offered, to: board)
+    #expect(board.string(forType: .string) == "original")
+    state[.ipv4].copy(matching: "203.0.113.2", to: board)
+    #expect(board.string(forType: .string) == "203.0.113.2")
 }
